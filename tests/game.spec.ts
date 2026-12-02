@@ -16,7 +16,7 @@ const image: Panorama = {
   _links: { cubic_img_preview: { href: 'https://panorama.test/preview.png' } }
 }
 
-async function startGame (page: Page) {
+async function mockGame (page: Page) {
   const errors: string[] = []
   page.on('pageerror', error => errors.push(error.message))
   await page.route('https://api.data.amsterdam.nl/panorama/**', route => route.fulfill({
@@ -36,6 +36,11 @@ async function startGame (page: Page) {
   }))
   await page.route('https://www.google-analytics.com/**', route => route.abort())
   await page.route('https://www.googletagmanager.com/**', route => route.abort())
+  return errors
+}
+
+async function startGame (page: Page) {
+  const errors = await mockGame(page)
   await page.goto('/')
   await page.getByRole('button', { name: 'Start', exact: true }).click()
   await expect(page.locator('.maplibregl-canvas')).toHaveCount(1)
@@ -108,5 +113,44 @@ test('an exact guess earns full points and remains in the final results', async 
   }
   await expect(page.getByText('Totaal: 1000 punten')).toBeVisible()
   await expect(page.locator('.modal .maplibregl-marker')).toHaveCount(2)
+  expect(errors).toEqual([])
+})
+
+test('a service error explains the outage and retry opens the same round', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 740 })
+  const errors = await mockGame(page)
+  await page.route('https://api.data.amsterdam.nl/panorama/**', route =>
+    route.fulfill({ status: 503, body: '' }), { times: 1 })
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Start', exact: true }).click()
+  await expect(page.getByRole('alert')).toContainText('De fotoservice van de gemeente Amsterdam geeft een storing aan.')
+  await expect(page.getByRole('button', { name: 'Laat kaart zien' })).toHaveCount(0)
+  await page.getByRole('button', { name: 'Opnieuw proberen' }).click()
+  await expect(page.getByRole('button', { name: 'Laat kaart zien' })).toBeVisible()
+  await expect(page.getByText('Foto 1/5')).toBeVisible()
+  expect(errors).toEqual([])
+})
+
+test('unavailable image tiles allow retry without losing earned points', async ({ page }) => {
+  const errors = await startGame(page)
+  await page.locator('.inset .map').evaluate((el, point) => {
+    (el as MapElement).__vueParentComponent.ctx.mapClick(point)
+  }, image.geometry)
+  await page.getByRole('button', { name: 'Hier ben ik' }).click()
+  const missingImage = {
+    ...image,
+    cubic_img_pattern: 'https://missing.test/{f}/{z}/{x}/{y}.png',
+    _links: { cubic_img_preview: { href: 'https://missing.test/preview.png' } }
+  }
+  await page.route('https://missing.test/**', route => route.abort())
+  await page.route('https://api.data.amsterdam.nl/panorama/**', route => route.fulfill({
+    json: { _embedded: { panoramas: [missingImage] } }
+  }), { times: 1 })
+  await page.getByRole('button', { name: 'Volgende foto' }).click()
+  await expect(page.getByRole('alert')).toContainText('Het lukt niet om de panoramafoto te laden.', { timeout: 20000 })
+  await page.getByRole('button', { name: 'Opnieuw proberen' }).click()
+  await expect(page.getByRole('button', { name: 'Weet ik niet' })).toBeVisible()
+  await expect(page.getByText('Foto 2/5')).toBeVisible()
+  await expect(page.locator('.game-status .points')).toHaveText('1000 punten')
   expect(errors).toEqual([])
 })

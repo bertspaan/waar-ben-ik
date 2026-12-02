@@ -1,7 +1,7 @@
 import axios from 'axios'
 
 export default function get<T> (url: string): Promise<T> {
-  return axios.get<T>(url)
+  return axios.get<T>(url, { timeout: 15000 })
     .then((response) => response.data)
 }
 

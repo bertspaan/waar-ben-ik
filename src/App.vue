@@ -7,8 +7,24 @@
       </a>
     </header>
     <main>
-      <Panorama class="panorama" :image="image" />
-      <div v-if="!submittedPoint && !showingSplash && !showEndResults"
+      <Panorama v-if="!photoError" class="panorama" :image="image"
+        @ready="photoReady = true" @error="photoError = 'display'" />
+      <section v-if="!showingSplash && photoError" class="photo-feedback">
+        <div class="photo-error">
+          <div role="alert">
+            <h1>Panoramafoto niet beschikbaar</h1>
+            <p v-if="photoError === 'service'">De fotoservice van de gemeente Amsterdam geeft een storing aan.</p>
+            <p v-else-if="photoError === 'request'">Het lukt niet om een foto op te halen bij de gemeente Amsterdam.</p>
+            <p v-else>Het lukt niet om de panoramafoto te laden.</p>
+            <p>Je kunt deze ronde opnieuw proberen. Je punten blijven bewaard.</p>
+          </div>
+          <button @click="newImage">Opnieuw proberen</button>
+        </div>
+      </section>
+      <div v-else-if="!showingSplash && !showEndResults && !photoReady" class="photo-feedback" role="status">
+        Panoramafoto laden…
+      </div>
+      <div v-if="photoReady && !photoError && !submittedPoint && !showingSplash && !showEndResults"
         :class="['inset', mapToggled ? 'toggled' : '']">
         <div class="inset-toggle">
           <GameMap :image="image" @click="handleMapClicked" />
@@ -56,6 +72,8 @@ import { coordinates2D } from './types'
 import type { Panorama as PanoramaImage, Round, Submission, Triangulation } from './types'
 
 interface GameState {
+  photoReady: boolean
+  photoError?: 'service' | 'request' | 'display'
   showingSplash: boolean
   showEndResults: boolean
   mapToggled: boolean
@@ -76,7 +94,7 @@ import { sum } from 'lodash'
 
 import get, { post } from './lib/fetch'
 import { calculatePoints } from './lib/util'
-import nearestImage from './lib/api'
+import nearestImage, { PanoramaServiceError } from './lib/api'
 import RandomPoint from './lib/random-point'
 
 const devMode = import.meta.env.DEV
@@ -93,6 +111,8 @@ export default defineComponent({
   data: function (): GameState {
     return {
       showingSplash: true,
+      photoReady: false,
+      photoError: undefined,
       showEndResults: false,
       mapToggled: false,
       image: undefined,
@@ -104,11 +124,7 @@ export default defineComponent({
     }
   },
   mounted: function () {
-    get<Triangulation>('area-triangulation.geojson')
-      .then((polygon) => {
-        this.randomPoint = RandomPoint(polygon)
-      })
-      .then(this.newImage)
+    this.newImage()
   },
   computed: {
     points: function () {
@@ -137,16 +153,20 @@ export default defineComponent({
         this.newImage()
       }
     },
-    newImage: function () {
+    async newImage () {
       this.mapToggled = false
       this.showEndResults = false
-      if (this.randomPoint) {
-        nearestImage(this.randomPoint())
-          .then((image) => {
-            this.lastClickedPoint = undefined
-            this.submittedPoint = undefined
-            this.image = image
-        })
+      this.photoReady = false
+      this.photoError = undefined
+      this.image = undefined
+      try {
+        if (!this.randomPoint) {
+          this.randomPoint = RandomPoint(await get<Triangulation>('area-triangulation.geojson'))
+        }
+        this.image = await nearestImage(this.randomPoint())
+      } catch (error) {
+        this.photoError = error instanceof PanoramaServiceError ? 'service'
+          : this.randomPoint ? 'request' : 'display'
       }
     },
     newGame: function () {
@@ -269,6 +289,40 @@ main {
   left: 0;
   width: 100%;
   height: 100%;
+}
+
+.photo-feedback {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: safe center;
+  box-sizing: border-box;
+  overflow-y: auto;
+  padding: 100px 20px 40px;
+  background: white;
+}
+
+.photo-error {
+  box-sizing: border-box;
+  width: min(100%, 360px);
+  padding: 26px;
+  background: #ec0000;
+  color: white;
+}
+
+.photo-error h1 {
+  margin: 0;
+  font-size: 1.65rem;
+  line-height: 1.15;
+}
+
+.photo-error p {
+  margin: 1em 0 0;
+  line-height: 1.5;
+}
+
+.photo-error [role="alert"] {
+  margin-bottom: 20px;
 }
 
 .panorama {

@@ -1,4 +1,5 @@
 import get from './fetch'
+import type { AxiosError } from 'axios'
 import type { Point } from 'geojson'
 import type { Panorama, PanoramaResponse } from '../types'
 
@@ -9,15 +10,17 @@ function nearestUrl (point: Point, radius: number) {
   return `${baseUrl}/panoramas/?near=${lon},${lat}&srid=4326&radius=${radius}&page_size=1`
 }
 
-export default function nearestImage (point: Point, radius = 250): Promise<Panorama> {
-  return get<PanoramaResponse>(nearestUrl(point, radius))
-    .then((nearest) => {
-      try {
-        const panorama = nearest._embedded.panoramas[0]
-        if (!panorama) throw new Error('Empty panorama response')
-        return panorama
-      } catch (err) {
-        throw new Error(`No panorama found within ${radius} meter of ${point.coordinates}!`)
-      }
-    })
+export class PanoramaServiceError extends Error {}
+
+export default async function nearestImage (point: Point, radius = 250): Promise<Panorama> {
+  const nearest = await get<PanoramaResponse>(nearestUrl(point, radius)).catch((error: AxiosError) => {
+    const status = error.response?.status
+    if (status && status >= 500 && status < 600) throw new PanoramaServiceError()
+    throw error
+  })
+  const panorama = nearest?._embedded?.panoramas?.[0]
+  if (!panorama?.cubic_img_pattern || !panorama._links?.cubic_img_preview?.href) {
+    throw new Error('No usable panorama found')
+  }
+  return panorama
 }

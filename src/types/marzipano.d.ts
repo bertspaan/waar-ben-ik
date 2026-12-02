@@ -26,7 +26,13 @@ declare module 'marzipano' {
     constructor(levels: Array<{ tileSize: number; size: number; fallbackOnly?: boolean }>)
   }
 
+  interface TextureStore {
+    addEventListener(event: 'textureLoad', listener: () => void): void
+    removeEventListener(event: 'textureLoad', listener: () => void): void
+  }
+
   export class Scene {
+    layer(): { textureStore(): TextureStore }
     switchTo(options?: { transitionDuration?: number }, done?: () => void): void
   }
 
@@ -41,6 +47,7 @@ declare module 'marzipano' {
       view: RectilinearView
       pinFirstLevel?: boolean
     }): Scene
+    destroyScene(scene: Scene): void
     destroy(): void
   }
 }

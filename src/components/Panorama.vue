@@ -12,35 +12,39 @@ import * as Marzipano from 'marzipano'
 
 export default defineComponent({
   name: 'Panorama',
+  emits: ['ready', 'error'],
   props: {
     image: Object as PropType<Panorama>
   },
-  data (): { viewer?: Raw<Marzipano.Viewer> } {
-    return { viewer: undefined }
-  },
-  mounted: function () {
-    const element = this.$refs.marzipano as HTMLElement
-
-    const viewerOptions = {
-      stage: {
-        preserveDrawingBuffer: true,
-        width: 960
-      }
-    }
-
-    this.viewer = markRaw(new Marzipano.Viewer(element, viewerOptions))
+  data (): { viewer?: Raw<Marzipano.Viewer>; scene?: Raw<Marzipano.Scene>; loadTimer?: number } {
+    return { viewer: undefined, scene: undefined, loadTimer: undefined }
   },
   beforeUnmount () {
+    window.clearTimeout(this.loadTimer)
     this.viewer?.destroy()
   },
   watch: {
-    image: function (newImage) {
-      if (newImage) this.createScene(newImage)
+    image (image?: Panorama) {
+      window.clearTimeout(this.loadTimer)
+      if (this.scene) {
+        this.viewer?.destroyScene(this.scene)
+        this.scene = undefined
+      }
+      if (!image) return
+      try {
+        this.createScene(image)
+      } catch {
+        this.$emit('error')
+      }
     }
   },
   methods: {
     createScene (image: Panorama) {
-      if (!this.viewer) return
+      if (!this.viewer) {
+        this.viewer = markRaw(new Marzipano.Viewer(this.$refs.marzipano as HTMLElement, {
+          stage: { preserveDrawingBuffer: true, width: 960 }
+        }))
+      }
       const source = Marzipano.ImageUrlSource.fromString(image.cubic_img_pattern, {
         cubeMapPreviewUrl: image._links.cubic_img_preview.href
       })
@@ -81,6 +85,17 @@ export default defineComponent({
         pinFirstLevel: true
       })
 
+      this.scene = markRaw(scene)
+      // Marzipano retries failed tiles internally. Wait for a usable image before
+      // enabling the round, even when the metadata request succeeded.
+      this.loadTimer = window.setTimeout(() => this.$emit('error'), 15000)
+      const store = scene.layer().textureStore()
+      const onLoad = () => {
+        store.removeEventListener('textureLoad', onLoad)
+        window.clearTimeout(this.loadTimer)
+        this.$emit('ready')
+      }
+      store.addEventListener('textureLoad', onLoad)
       scene.switchTo({
         transitionDuration: 500
       })
